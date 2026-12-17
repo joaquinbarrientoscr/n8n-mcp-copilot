@@ -3,8 +3,8 @@
 A retrieval-augmented AI assistant for engineers building automations with
 [n8n](https://n8n.io) and the [Model Context Protocol](https://modelcontextprotocol.io).
 
-Grounds every answer in the official documentation, cites its sources, and
-keeps an evaluation harness honest about retrieval quality.
+Answers from the official documentation, cites its sources, and includes an
+evaluation harness for retrieval and answer quality.
 
 > **Built as a focused weekend project to ship a production-shape RAG system
 > end-to-end: ingestion → embedding → retrieval → generation → evaluation,
@@ -25,8 +25,8 @@ keeps an evaluation harness honest about retrieval quality.
                           ▼
                    ┌─────────────┐     ┌──────────────┐     ┌────────────┐
                    │  Retriever  │ ──▶ │  Generator   │ ──▶ │ Streamlit  │
-                   │ cosine top-k│     │ Claude + ctx │     │    UI      │
-                   │ + rerank    │     │ + citations  │     │            │
+                   │ cosine top-k│     │ gpt-4o-mini  │     │    UI      │
+                   │             │     │ + citations  │     │            │
                    └─────────────┘     └──────────────┘     └────────────┘
 
                                                                   ▲
@@ -43,26 +43,25 @@ keeps an evaluation harness honest about retrieval quality.
 |--------------|-----------------------------------------|------------------------------------------|
 | Vector store | PostgreSQL + pgvector                   | Self-hosted, no ext. service, enterprise |
 | Embeddings   | OpenAI `text-embedding-3-small` (1536d) | $0.02/1M tokens, strong quality          |
-| Generation   | Anthropic Claude (Sonnet)               | Reasoning quality on technical Q&A       |
+| Generation   | OpenAI `gpt-4o-mini`                    | Good cost/quality for documentation Q&A  |
 | Orchestration| LangChain + LangGraph (agentic mode)    | Industry-standard, swappable             |
 | UI           | Streamlit                               | Fast to ship, good for demos             |
 | Eval         | Custom harness + LLM-as-judge           | Reproducible numbers                     |
 
-See `DECISIONS.md` for trade-offs (chunking strategy, top-k, rerank, etc.).
+See `DECISIONS.md` for the trade-offs behind each choice and what is still open.
 
 ## Quick start
 
 ### Prerequisites
 - Python 3.11+
 - Docker + Docker Compose
-- OpenAI API key (for embeddings)
-- Anthropic API key (for generation)
+- OpenAI API key (embeddings, generation and judge)
 
 ### Setup
 
 ```bash
 # 1. Clone & enter
-git clone <your-repo> n8n-mcp-copilot && cd n8n-mcp-copilot
+git clone https://github.com/joaquinbarrientoscr/n8n-mcp-copilot && cd n8n-mcp-copilot
 
 # 2. Python env
 python -m venv .venv
@@ -71,7 +70,7 @@ pip install -r requirements.txt
 
 # 3. Env vars
 cp .env.example .env
-# edit .env: paste your OPENAI_API_KEY and ANTHROPIC_API_KEY
+# edit .env: paste your OPENAI_API_KEY
 
 # 4. Start Postgres + pgvector
 docker compose up -d
@@ -96,30 +95,22 @@ faithfulness/relevance score (LLM-as-judge) for generation.
 
 ---
 
-## Weekend execution plan
+## Status
 
-This repo is scaffolded for a focused 2-day build. Use it as the spine.
+**Working**
+- Ingestion of the n8n and MCP docs, with fixed-size or semantic chunking
+- Cosine retrieval on pgvector, with a filter by source
+- Answers with source citations, and a refusal when the docs don't cover the question
+- LangGraph agent (classify → refuse, clarify or retrieve → generate), run with
+  `python -m agents.retrieval_agent "your question"`. The Streamlit UI calls
+  retrieval and generation directly.
+- Evaluation harness: precision@k, recall@k, MRR and LLM-as-judge
 
-### Saturday (~8h)
-- [ ] **Hour 1–2**: Setup. Read every file once. Configure `.env`. `docker compose up`.
-- [ ] **Hour 3–5**: Run `ingestion.ingest`. Verify docs and chunks land in DB.
-      Inspect chunks manually (`psql` or DBeaver) and sanity-check quality.
-- [ ] **Hour 6–7**: Run a few retrieval queries via `retrieval/retriever.py`
-      directly. Verify top-k results make sense.
-- [ ] **Hour 8**: Bring up Streamlit. Test end-to-end with 5 real queries.
-      Take screenshots — they go in the README later.
-- [ ] **Hour 9–10**: Write 30 query/answer pairs in `data/eval/eval_set.jsonl`.
-
-### Sunday (~7h)
-- [ ] **Hour 1–2**: Run `eval/run_eval.py`. Record baseline numbers in `DECISIONS.md`.
-- [ ] **Hour 3–4**: Experiment. Try `chunking_strategy=semantic` vs `fixed_size`,
-      different `top_k` values. Re-run eval. Document winners.
-- [ ] **Hour 5**: Implement `retrieval/rerank.py` (Cohere or cross-encoder).
-      Compare with/without.
-- [ ] **Hour 6** *(bonus)*: Wire up `agents/retrieval_agent.py` (LangGraph) —
-      clarification node → retrieval node → generation node.
-- [ ] **Hour 7**: Polish README with screenshots, real numbers, "what I'd do next".
-      Deploy to VPS. Push to GitHub.
+**Open**
+- Publish a baseline eval run. The eval set has 15 queries so far.
+- Compare fixed-size and semantic chunking, and sweep `top_k`
+- Reranking (`retrieval/rerank.py` is a passthrough for now)
+- Query rewriting and hybrid search
 
 ---
 
@@ -137,19 +128,19 @@ n8n-mcp-copilot/
 ├── retrieval/
 │   ├── vector_store.py         # pgvector interface
 │   ├── retriever.py            # Top-k similarity search
-│   └── rerank.py               # Reranker (day 2)
+│   └── rerank.py               # Reranker hook (passthrough for now)
 ├── generation/
 │   ├── prompts.py              # System prompts with citation rules
-│   └── generator.py            # Claude generation with context
+│   └── generator.py            # Answer generation with context
 ├── agents/
-│   └── retrieval_agent.py      # LangGraph agentic flow (bonus)
+│   └── retrieval_agent.py      # LangGraph agent
 ├── eval/
 │   ├── metrics.py              # precision@k, recall@k, MRR
 │   ├── llm_judge.py            # Faithfulness/relevance scoring
 │   └── run_eval.py             # Eval runner
-├── data/eval/eval_set.jsonl    # Ground truth (30 pairs target)
+├── data/eval/eval_set.jsonl    # Ground truth (15 queries)
 ├── ui/app.py                   # Streamlit interface
-└── DECISIONS.md                # Trade-offs documented in flight
+└── DECISIONS.md                # Trade-offs and open items
 ```
 
 ---

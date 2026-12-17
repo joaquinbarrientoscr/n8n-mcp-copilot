@@ -3,3 +3,14 @@
 {"query": "How do I expose a tool from an MCP server?", "relevant_urls": ["https://modelcontextprotocol.io/docs/concepts/tools"]}
 {"query": "Can n8n run on a self-hosted server?", "relevant_urls": ["https://docs.n8n.io/hosting/"]}
 {"query": "What transports does MCP support?", "relevant_urls": ["https://modelcontextprotocol.io/docs/concepts/transports"]}
+{"query": "how do I create a webhook trigger in n8n", "relevant_urls": ["https://docs.n8n.io/integrations/builtin/core-nodes/n8n-nodes-base.webhook/"]}
+{"query": "how do I use the HTTP Request node in n8n", "relevant_urls": ["https://docs.n8n.io/integrations/builtin/core-nodes/n8n-nodes-base.httprequest/"]}
+{"query": "how do I write JavaScript in the Code node in n8n", "relevant_urls": ["https://docs.n8n.io/integrations/builtin/core-nodes/n8n-nodes-base.code/"]}
+{"query": "how do I schedule a workflow to run automatically in n8n", "relevant_urls": ["https://docs.n8n.io/integrations/builtin/core-nodes/n8n-nodes-base.scheduletrigger/"]}
+{"query": "how do I use the IF node to add conditional logic in n8n", "relevant_urls": ["https://docs.n8n.io/integrations/builtin/core-nodes/n8n-nodes-base.if/"]}
+{"query": "how do I create a new workflow in n8n", "relevant_urls": []}
+{"query": "how do I handle errors in an n8n workflow", "relevant_urls": []}
+{"query": "how do I pass data between nodes in n8n", "relevant_urls": []}
+{"query": "how do I test and debug a workflow in n8n", "relevant_urls": []}
+{"query": "how do I use expressions in n8n", "relevant_urls": []}
+

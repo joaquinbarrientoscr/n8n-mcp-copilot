@@ -1,8 +1,7 @@
 # Engineering Decisions
 
-> Each decision is documented as it's made, with the alternatives considered
-> and the trade-off that drove the choice. Fill these in as you build — this
-> document is what makes the project defensible in technical interviews.
+> Each decision lists the alternatives considered and the trade-off that drove
+> the choice. Anything marked **Open** has not been built or measured yet.
 
 ---
 
@@ -39,47 +38,47 @@ dedicated vector DB is a known path.
 mid-size technical corpus ($0.02/1M tokens). Easy to swap later via `.env` —
 the schema stores `EMBEDDING_DIMENSION` and the code reads it.
 
-**To verify**: Re-run eval with `voyage-3` once and compare MRR. (Day 2 stretch.)
+**Open**: compare MRR against `voyage-3` on the same eval set.
 
 ---
 
-## D-003: Chunking strategy — TBD after experiment
+## D-003: Chunking strategy — fixed-size by default
 
-**Decision** *(to record on Saturday afternoon)*: ___
+**Decision**: Fixed-size chunks of about 512 tokens with 50 of overlap
+(approximated as 4 characters per token).
 
-**Alternatives**:
-- **Fixed-size (512 tokens, 50 overlap)** — simple, predictable.
+**Alternatives considered**:
 - **Semantic chunking** (LangChain `SemanticChunker`) — splits at semantic
-  boundaries; usually higher retrieval quality but slower to ingest.
-- **Markdown-aware** — split on `##` headers; great for docs but brittle if
-  source HTML→MD conversion is messy.
+  boundaries, but needs extra embedding calls and is slower to ingest.
+  Implemented and available with `--strategy semantic`.
+- **Markdown-aware** — split on `##` headers; good for docs but brittle if the
+  source HTML→MD conversion is messy. Not implemented.
 
-**Method**: Ingest the corpus twice (once per strategy, distinguished by the
-`chunking_strategy` column) and run the eval harness against each.
+**Trade-off**: Fixed-size is simple, predictable and cheap to re-run, which
+makes it a reasonable baseline.
 
-**Result** *(fill in)*: precision@5 fixed = ___ , semantic = ___ ; chose ___.
-
----
-
-## D-004: Top-k retrieval — TBD after experiment
-
-**Decision** *(record after sweep)*: ___
-
-**Sweep**: Run eval with `top_k ∈ {3, 5, 10}`. Record precision@k and recall@k.
-Pick the k that maximises retrieval quality without bloating the LLM context.
-
-**Result** *(fill in)*: ___
+**Open**: the two strategies have not been compared yet. The
+`chunking_strategy` column lets both live in the same database, so the eval
+harness can run against each one.
 
 ---
 
-## D-005: Reranking — TBD
+## D-004: Top-k retrieval — k = 5 by default
 
-**Decision** *(record on Sunday afternoon)*: ___
+**Decision**: `top_k = 5`, as a starting point that keeps the LLM context small.
 
-**Approach**: Two-stage retrieval — pull top-20 by cosine, then rerank with a
-cross-encoder or Cohere `rerank-3`, keep top-5.
+**Open**: sweep `top_k ∈ {3, 5, 10}` and record precision@k and recall@k.
 
-**Result** *(fill in)*: Δ precision@5 with/without reranking = ___
+---
+
+## D-005: Reranking — not implemented
+
+**Current state**: `retrieval/rerank.py` is a passthrough and
+`RERANK_ENABLED` is `false` by default.
+
+**Planned approach**: Two-stage retrieval — pull top-20 by cosine, rerank with
+a cross-encoder or Cohere `rerank-3`, keep top-5, and measure the change in
+precision@5.
 
 ---
 
@@ -101,12 +100,11 @@ validate they match retrieved chunks.
 
 ## D-007: Evaluation — LLM-as-judge for answer quality
 
-**Decision**: Use Claude (judge model = generation model is fine for v1) to
-score faithfulness (grounded in context?) and relevance (answers the question?)
-on a 1–5 scale.
+**Decision**: Use `gpt-4o-mini` to score faithfulness (grounded in context?)
+and relevance (answers the question?) on a 1–5 scale.
 
-**Risk**: Same-model judge bias. For a public-facing product, would switch
-the judge to a different model family (e.g., GPT-4o judging Claude output).
+**Risk**: The same model generates and judges, which adds bias. For a
+public-facing product, the judge should come from a different model family.
 
 ---
 
@@ -115,13 +113,13 @@ the judge to a different model family (e.g., GPT-4o judging Claude output).
 - **No hybrid search (BM25 + vector)**: Would likely improve precision on
   literal keyword matches. Skipped for time.
 - **No query rewriting**: Single-turn retrieval only. Multi-turn refinement
-  is a natural day-3 addition.
+  is a natural next addition.
 - **No streaming**: UI returns full response; streaming token-by-token is a
   UX nicety, not a quality lift.
 - **No auth/rate-limiting on the demo**: This is a portfolio project, not
   multi-tenant production. Documented as a "next steps" item.
 
-## D-009: Pipeline de dos fases para resiliencia
+## D-009: Two-phase ingestion for resilience
 
 **Problem discovered**: The current ingestion pipeline does scrape → chunk → embed
 in a single loop, persisting to DB only when a flush batches 500 chunks. On the
@@ -148,7 +146,7 @@ failure in the cheap phase doesn't trash the expensive phase.
 - *Retry embedding with backoff*: handles transient errors but doesn't help
   with hard failures like wrong API keys or schema mismatches.
 
-**Status**: Identified, not yet implemented. Candidate for Layer 2 ownership pass.
+**Status**: Identified, not yet implemented.
 
 **Risk if not addressed**: Any future ingestion failure mid-embedding wastes
 the full scraping time (3–15 min depending on MAX_PAGES). Low impact for
@@ -161,39 +159,59 @@ that didn't change.
 **Problem discovered**: Initial ingestion with MAX_PAGES_PER_SOURCE=150 took the
 first 150 URLs from the n8n sitemap in default order. Eval revealed clear in-scope
 queries (e.g., "how do I create a webhook trigger") failed with refusal because
-node-specific documentation (under /integrations/builtin/core-nodes/) was never
-ingested.
+node-specific documentation was never ingested.
 
-**Decision**: Added _prioritize_urls() to score each URL by path pattern before
-applying MAX_PAGES truncation. High-priority patterns: [list yours]. Increased
-MAX_PAGES to 400 to ensure full coverage of high+medium priority paths.
+**Decision**: Added `_prioritize_urls()` to score each URL by path pattern before
+applying MAX_PAGES truncation. High-priority patterns: `/integrations/builtin/core-nodes/`,
+`/integrations/builtin/trigger-nodes/`, `/integrations/builtin/credentials/`,
+`/hosting/configuration/` and `/integrations/creating-nodes/`.
+Raised the limit to 400 pages per source (`MAX_PAGES_PER_SOURCE=400`;
+`.env.example` ships with 150).
 
-**Result**: similarity@1 on "create webhook trigger" went from <pre> to <post>.
-[Anotás los números reales.]
+**Iteration**: Initial broad pattern `/integrations/builtin/` caused app-nodes
+(hundreds of pages) to crowd out core-nodes alphabetically. Refined to explicit
+sub-paths to guarantee webhook, schedule trigger, IF, and HTTP Request pages
+enter the corpus.
 
-**Trade-off**: more pages = more embedding cost (~$0.05 vs $0.015 before) and
-longer ingest time (~12 min vs ~3). For a 1M+ page corpus, this approach wouldn't
-scale — would need indexed retrieval over a documentation graph instead.
+**Corpus coverage gaps identified via eval set construction**:
+The corpus has strong coverage of:
+- Node-specific docs (`/integrations/builtin/core-nodes/`) — webhook, HTTP request,
+  code, schedule trigger, IF node all present
+- Server configuration (`/hosting/configuration/`) — well covered
 
-## D-011: Multi-tenant knowledge bases
+Missing from corpus:
+- Workflow conceptual guides (`/workflows/`) — only 2 env-var pages present
+- Expressions (`/code/expressions/`, `/data/expressions/`) — 0 pages
+- Error handling (`/error-handling/`) — 0 pages
+- Flow logic (`/flow-logic/`) — 0 pages
+- Data transformations (`/data/`) — 0 pages
 
-**Decision**: Refactored from a hard-coded `doc_type` field to a first-class
-`knowledge_bases` table, with `documents.knowledge_base_id` as FK.
+**Impact on eval**: 5 of the 15 eval queries (workflow concepts) have no relevant
+page in the corpus, so the correct behavior is to refuse.
 
-**Why**: Original design assumed 2 static corpora (n8n, MCP). Real enterprise
-deployment requires multiple isolated knowledge bases (HR, Operations, IT,
-Compliance) and the ability to add new ones without schema migrations.
+**Open**: the harness scores those 5 queries as 0 on precision, recall and MRR.
+They need to be scored separately before quoting any average.
 
-**Architectural choice**: Static caller-side filtering (the UI/agent caller
-declares which KBs to search). Alternative considered: LLM-based KB routing
-where the classifier infers the right KB from the query. Rejected for v1
-because (a) the explicit choice is more predictable for users, (b) wrong KB
-routing fails silently in ways that are hard to debug, (c) explicit is easier
-to migrate to RBAC in the future.
+**Next step**: Add `/workflows/`, `/code/`, `/flow-logic/`, `/data/` as
+medium-priority patterns in `_prioritize_urls()` and re-ingest to close
+the conceptual coverage gap.
 
-**Generalization demonstrated**: Added a third KB (Streamlit docs / whatever)
-via `ingestion/add_kb.py` to show the pattern actually generalizes beyond
-the original two.
+## D-011: Multi-tenant knowledge bases — proposed
+
+**Current state**: Documents carry a `doc_type` (`n8n` or `mcp`), and callers can
+filter by it.
+
+**Proposal**: Replace it with a `knowledge_bases` table and a
+`documents.knowledge_base_id` foreign key, so new knowledge bases can be added
+without schema changes.
+
+**Architectural choice**: The caller declares which knowledge bases to search.
+Alternative considered: letting the classifier infer the right one from the
+query. Rejected for a first version because (a) an explicit choice is more
+predictable for users, (b) wrong routing fails silently and is hard to debug,
+(c) explicit is easier to migrate to RBAC later.
+
+**Status**: Not implemented.
 
 ## D-012: HTML text extraction quality — root cause of ranking failures
 
@@ -215,9 +233,8 @@ ranked in top-20.
 **Fix**: Unwrap inline elements before extraction:
     for inline_tag in main.find_all(['code', 'a', 'strong', 'em', 'span', 'b', 'i']):
         inline_tag.unwrap()
+    main.smooth()
     text = main.get_text(separator="\n", strip=True)
-
-**Impact**: [fill in before/after numbers — top-1 similarity, target page rank]
 
 **Lesson**: In RAG, text extraction quality is upstream of everything else.
 No amount of reranking, hybrid search, or query rewriting fixes a corpus
@@ -252,12 +269,16 @@ e.g. "how do I create a webhook trigger in n8n" → "n8n Webhook node usage"
 
 ## What I'd do next, with more time
 
-1. **Hybrid retrieval** (vector + BM25) for better keyword-match queries.
-2. **Query rewriting** — use the LLM to expand or clarify before retrieval.
-3. **Citation validation** — parse the generator output and verify every cited
+1. **Baseline eval** — score correct refusals separately, grow the eval set, and
+   publish precision@k, recall@k and MRR.
+2. **Vector index** — build the IVFFlat index after ingestion instead of on an
+   empty table, tune `lists` and `probes`, and compare against exact search.
+3. **Hybrid retrieval** (vector + BM25) for better keyword-match queries.
+4. **Query rewriting** — use the LLM to expand or clarify before retrieval.
+5. **Citation validation** — parse the generator output and verify every cited
    URL was in the retrieved chunks.
-4. **Multi-tenant isolation** — Session ID per user, RLS at the chunk level
+6. **Multi-tenant isolation** — Session ID per user, RLS at the chunk level
    if serving multiple clients.
-5. **Observability** — log every retrieval (query, top-k IDs, scores, judge
+7. **Observability** — log every retrieval (query, top-k IDs, scores, judge
    verdict) for offline analysis.
-6. **Embedding model sweep** at scale — `voyage-3`, `text-embedding-3-large`.
+8. **Embedding model sweep** at scale — `voyage-3`, `text-embedding-3-large`.
